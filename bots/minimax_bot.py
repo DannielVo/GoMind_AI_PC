@@ -1,8 +1,19 @@
 from __future__ import annotations
 import math
 import random
+import time
+from dataclasses import dataclass, replace
 from typing import List, Tuple
 from core.board import Board, Player
+
+
+@dataclass
+class SearchStats:
+    depth: int = 0
+    nodes_visited: int = 0
+    leaf_nodes_evaluated: int = 0
+    cutoffs: int = 0
+    elapsed_ms: float = 0.0
 
 
 class HeuristicMinimaxBot:
@@ -11,6 +22,11 @@ class HeuristicMinimaxBot:
         self.board_size = board_size
         self.depth = depth if depth is not None else 2
         self.resign_threshold = -30.0
+        self._search_stats = SearchStats(depth=self.depth)
+
+    def get_search_stats(self) -> SearchStats:
+        """Return an independent snapshot of the latest search statistics."""
+        return replace(self._search_stats)
 
     def select_move(
         self,
@@ -18,48 +34,55 @@ class HeuristicMinimaxBot:
         legal_moves: List[Tuple[int, int]],
         previous_board: Board | None = None,
     ) -> Tuple[int, int] | str | None:
+        started_at = time.perf_counter()
+        self._search_stats = SearchStats(depth=self.depth)
 
-        if not legal_moves:
-            return None
+        try:
+            if not legal_moves:
+                return None
 
-        best_score = -math.inf
-        best_moves: List[Tuple[int, int]] = []
+            best_score = -math.inf
+            best_moves: List[Tuple[int, int]] = []
 
-        for x, y in legal_moves:
-            child, _ = board.simulate_move(
-                self.color,
-                x,
-                y,
-                previous_board,
-            )
+            for x, y in legal_moves:
+                child, _ = board.simulate_move(
+                    self.color,
+                    x,
+                    y,
+                    previous_board,
+                )
 
-            if child is None:
-                continue
+                if child is None:
+                    continue
 
-            score = self._minimax(
-                board=child,
-                depth=max(0, self.depth - 1),
-                maximizing=False,
-                max_player=self.color,
-                alpha=-math.inf,
-                beta=math.inf,
-                previous_board=board,
-            )
+                score = self._minimax(
+                    board=child,
+                    depth=max(0, self.depth - 1),
+                    maximizing=False,
+                    max_player=self.color,
+                    alpha=-math.inf,
+                    beta=math.inf,
+                    previous_board=board,
+                )
 
-            if score > best_score + 1e-6:
-                best_score = score
-                best_moves = [(x, y)]
+                if score > best_score + 1e-6:
+                    best_score = score
+                    best_moves = [(x, y)]
 
-            elif abs(score - best_score) <= 1e-6:
-                best_moves.append((x, y))
+                elif abs(score - best_score) <= 1e-6:
+                    best_moves.append((x, y))
 
-        if not best_moves:
-            return None
+            if not best_moves:
+                return None
 
-        if best_score < self.resign_threshold:
-            return "RESIGN"
+            if best_score < self.resign_threshold:
+                return "RESIGN"
 
-        return random.choice(best_moves)
+            return random.choice(best_moves)
+        finally:
+            self._search_stats.elapsed_ms = (
+                time.perf_counter() - started_at
+            ) * 1000.0
 
 
     # ======================
@@ -76,8 +99,10 @@ class HeuristicMinimaxBot:
         beta: float,
         previous_board: Board | None = None,
     ) -> float:
+        self._search_stats.nodes_visited += 1
 
         if depth <= 0:
+            self._search_stats.leaf_nodes_evaluated += 1
             return self._evaluate(board, max_player)
 
         current_player = (
@@ -92,6 +117,7 @@ class HeuristicMinimaxBot:
         )
 
         if not legal_moves:
+            self._search_stats.leaf_nodes_evaluated += 1
             return self._evaluate(board, max_player)
 
         value = -math.inf if maximizing else math.inf
@@ -128,9 +154,11 @@ class HeuristicMinimaxBot:
                 beta = min(beta, value)
 
             if beta <= alpha:
+                self._search_stats.cutoffs += 1
                 break
 
         if not explored:
+            self._search_stats.leaf_nodes_evaluated += 1
             return self._evaluate(board, max_player)
 
         return value
