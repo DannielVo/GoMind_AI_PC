@@ -104,6 +104,12 @@ def test_minimax_candidates_are_legal_and_limited():
 
 def test_minimax_returns_finite_score_without_candidates(monkeypatch):
     bot = HeuristicMinimaxBot(Player.BLACK)
-    monkeypatch.setattr(bot, '_generate_legal_moves', lambda *args, **kwargs: [])
-    score = bot._minimax(Board(9), 1, True, Player.BLACK, -math.inf, math.inf)
+    monkeypatch.setattr(
+        bot,
+        "_generate_ordered_moves",
+        lambda *args, **kwargs: [],
+    )
+    score = bot._minimax(
+        Board(9), 1, True, Player.BLACK, -math.inf, math.inf
+    )
     assert math.isfinite(score)

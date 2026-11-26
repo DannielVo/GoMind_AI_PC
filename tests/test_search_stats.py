@@ -3,7 +3,11 @@
 import itertools
 import pytest
 import bots.minimax_bot as minimax_module
-from bots.minimax_bot import HeuristicMinimaxBot, SearchStats
+from bots.minimax_bot import (
+    HeuristicMinimaxBot,
+    SearchStats,
+    TacticalMoveScore,
+)
 from core.board import Board, Player
 
 
@@ -31,17 +35,25 @@ def fake_clock(monkeypatch):
 
 
 def install_tree(monkeypatch, bot):
-    """Replace generation and evaluation, preserving the real minimax."""
+    """Keep real preparation and minimax for deterministic tree tests."""
     evaluated = []
 
-    def generate(board, player, previous_board=None):
+    def coordinates(board, player):
         return list(board.children)
+
+    def tactical_result(board, player, move, child, captured):
+        return TacticalMoveScore()
 
     def evaluate(board, max_player):
         evaluated.append(board.name)
         return board.score
 
-    monkeypatch.setattr(bot, "_generate_legal_moves", generate)
+    monkeypatch.setattr(
+        bot, "_internal_candidate_coordinates", coordinates
+    )
+    monkeypatch.setattr(
+        bot, "_score_tactical_result", tactical_result
+    )
     monkeypatch.setattr(bot, "_evaluate", evaluate)
     return evaluated
 
@@ -142,8 +154,6 @@ def test_real_candidate_simulations_are_not_search_nodes(monkeypatch):
 
 
 def test_maximizing_cutoff_in_recursive_tree(monkeypatch, fake_clock):
-    # A minimizes. B returns 6, so C receives beta=6.
-    # C sees 7 first and cuts off its remaining child.
     b = TreeBoard(
         "B",
         {
@@ -170,8 +180,6 @@ def test_maximizing_cutoff_in_recursive_tree(monkeypatch, fake_clock):
 
 
 def test_minimizing_cutoff_in_recursive_tree(monkeypatch, fake_clock):
-    # B maximizes. C returns 5, so D receives alpha=5.
-    # D sees 4 first and cuts off its remaining child.
     c = TreeBoard(
         "C",
         {
@@ -322,9 +330,11 @@ def test_timing_includes_final_random_choice(monkeypatch):
     )
     monkeypatch.setattr(bot, "_evaluate", lambda *args: 0.0)
 
-    assert bot.select_move(Board(5), [(0, 0), (1, 0)]) == (1, 0)
+    assert bot.select_move(
+        Board(5), [(0, 0), (1, 0)]
+    ) == (0, 0)
 
-    assert choices == [[(0, 0), (1, 0)]]
+    assert choices == [[(1, 0), (0, 0)]]
     assert_counts(bot, nodes=2, leaves=2, cutoffs=0)
     assert bot.get_search_stats().elapsed_ms == pytest.approx(250.0)
 

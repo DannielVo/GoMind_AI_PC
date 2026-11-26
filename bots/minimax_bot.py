@@ -14,6 +14,7 @@ TACTICAL_LIBERTY_GAIN_CAP = 3
 TACTICAL_CONNECTION_WEIGHT = 10.0
 TACTICAL_CENTER_WEIGHT = 1.0
 TACTICAL_SELF_ATARI_PENALTY = 80.0
+INTERNAL_CANDIDATE_LIMIT = 15
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,16 @@ class TacticalMoveScore:
             + self.center_preference
             - self.self_atari_penalty
         )
+
+@dataclass(frozen=True)
+class OrderedMove:
+    move: Tuple[int, int]
+    child: Board
+    score: TacticalMoveScore
+
+    @property
+    def is_defensive(self) -> bool:
+        return self.score.atari_defense > 0.0
 
 @dataclass
 class SearchStats:
@@ -72,22 +83,19 @@ class HeuristicMinimaxBot:
             if not legal_moves:
                 return None
 
+            candidates = self._prepare_ordered_moves(
+                board,
+                self.color,
+                legal_moves,
+                previous_board,
+            )
+
             best_score = -math.inf
             best_moves: List[Tuple[int, int]] = []
 
-            for x, y in legal_moves:
-                child, _ = board.simulate_move(
-                    self.color,
-                    x,
-                    y,
-                    previous_board,
-                )
-
-                if child is None:
-                    continue
-
+            for candidate in candidates:
                 score = self._minimax(
-                    board=child,
+                    board=candidate.child,
                     depth=max(0, self.depth - 1),
                     maximizing=False,
                     max_player=self.color,
@@ -98,10 +106,10 @@ class HeuristicMinimaxBot:
 
                 if score > best_score + 1e-6:
                     best_score = score
-                    best_moves = [(x, y)]
+                    best_moves = [candidate.move]
 
                 elif abs(score - best_score) <= 1e-6:
-                    best_moves.append((x, y))
+                    best_moves.append(candidate.move)
 
             if not best_moves:
                 return None
@@ -141,34 +149,21 @@ class HeuristicMinimaxBot:
             else max_player.opposite
         )
 
-        legal_moves = self._generate_legal_moves(
+        candidates = self._generate_ordered_moves(
             board,
             current_player,
             previous_board,
         )
 
-        if not legal_moves:
+        if not candidates:
             self._search_stats.leaf_nodes_evaluated += 1
             return self._evaluate(board, max_player)
 
         value = -math.inf if maximizing else math.inf
-        explored = False
 
-        for x, y in legal_moves:
-            child, _ = board.simulate_move(
-                current_player,
-                x,
-                y,
-                previous_board,
-            )
-
-            if child is None:
-                continue
-
-            explored = True
-
+        for candidate in candidates:
             score = self._minimax(
-                board=child,
+                board=candidate.child,
                 depth=depth - 1,
                 maximizing=not maximizing,
                 max_player=max_player,
@@ -188,10 +183,6 @@ class HeuristicMinimaxBot:
                 self._search_stats.cutoffs += 1
                 break
 
-        if not explored:
-            self._search_stats.leaf_nodes_evaluated += 1
-            return self._evaluate(board, max_player)
-
         return value
 
     # ======================
@@ -204,83 +195,130 @@ class HeuristicMinimaxBot:
         player: Player,
         previous_board: Board | None = None,
     ) -> List[Tuple[int, int]]:
-        size = board.size
-        moves = []
-
-        for y in range(size):
-            for x in range(size):
-                if board.get(x, y) != 0:
-                    continue
-
-                for nx, ny in board._neighbors(x, y):
-                    if board.get(nx, ny) == player.value:
-                        moves.append((x, y))
-                        break
-
-        if len(moves) < 12:
-            moves = [
-                (x, y)
-                for y in range(size)
-                for x in range(size)
-                if board.get(x, y) == 0
-            ]
-
-        def move_priority(move):
-            x, y = move
-            score = 0
-
-            for nx, ny in board._neighbors(x, y):
-                if board.get(nx, ny) == player.opposite.value:
-                    libs = self._group_liberty(board, nx, ny)
-
-                    if libs == 1:
-                        score += 100
-                    elif libs == 2:
-                        score += 20
-
-            score += 4 - abs(4 - x) - abs(4 - y)
-
-            return -score
-
-        moves.sort(key=move_priority)
-
-        # Tìm nước phòng thủ
-        defensive_moves = self._get_defensive_moves(
-            board,
-            player,
-            previous_board,
-        )
-
-        # Đưa defensive moves lên trước
-        defensive_moves.sort(key=move_priority)
-
-        defensive_set = set(defensive_moves)
-
-        ordered_moves = defensive_moves + [
-            move for move in moves
-            if move not in defensive_set
+        """Return coordinates through the shared preparation pipeline."""
+        return [
+            candidate.move
+            for candidate in self._generate_ordered_moves(
+                board,
+                player,
+                previous_board,
+            )
         ]
 
-        # Lọc nước hợp lệ và giới hạn 15 ứng viên
-        legal_moves = []
+    def _internal_candidate_coordinates(
+        self,
+        board: Board,
+        player: Player,
+    ) -> List[Tuple[int, int]]:
+        """Preserve adjacency coverage and add Atari liberties."""
+        empty_points = []
+        adjacent_points = set()
+        tactical_points = set()
+        visited = set()
 
-        for x, y in ordered_moves:
-            next_board, _ = board.simulate_move(
+        for y in range(board.size):
+            for x in range(board.size):
+                point = (x, y)
+                value = board.get(x, y)
+
+                if value == 0:
+                    empty_points.append(point)
+
+                    if any(
+                        board.get(nx, ny) == player.value
+                        for nx, ny in board._neighbors(x, y)
+                    ):
+                        adjacent_points.add(point)
+
+                elif point not in visited:
+                    group, liberties = board._group_and_liberties(x, y)
+                    visited.update(group)
+
+                    if len(liberties) == 1:
+                        tactical_points.update(liberties)
+
+        base_points = (
+            set(empty_points)
+            if len(adjacent_points) < 12
+            else adjacent_points
+        )
+
+        return sorted(
+            base_points | tactical_points,
+            key=lambda move: (move[1], move[0]),
+        )
+
+    def _prepare_ordered_moves(
+        self,
+        board: Board,
+        player: Player,
+        moves: List[Tuple[int, int]],
+        previous_board: Board | None = None,
+        limit: int | None = None,
+    ) -> List[OrderedMove]:
+        """Validate, score, and order unique candidates once per call."""
+        if limit is not None and limit <= 0:
+            raise ValueError("Candidate limit must be positive.")
+
+        candidates = []
+
+        for x, y in sorted(
+            set(moves),
+            key=lambda move: (move[1], move[0]),
+        ):
+            child, captured = board.simulate_move(
                 player,
                 x,
                 y,
                 previous_board,
             )
-
-            if next_board is None:
+            if child is None:
                 continue
 
-            legal_moves.append((x, y))
+            move = (x, y)
+            tactical_score = self._score_tactical_result(
+                board,
+                player,
+                move,
+                child,
+                captured,
+            )
+            candidates.append(
+                OrderedMove(
+                    move=move,
+                    child=child,
+                    score=tactical_score,
+                )
+            )
 
-            if len(legal_moves) >= 15:
-                break
+        candidates.sort(
+            key=lambda candidate: (
+                not candidate.is_defensive,
+                -candidate.score.total,
+                candidate.move[1],
+                candidate.move[0],
+            )
+        )
 
-        return legal_moves
+        if limit is not None:
+            return candidates[:limit]
+
+        return candidates
+
+    def _generate_ordered_moves(
+        self,
+        board: Board,
+        player: Player,
+        previous_board: Board | None = None,
+    ) -> List[OrderedMove]:
+        """Prepare internal candidates with the existing limit."""
+        return self._prepare_ordered_moves(
+            board,
+            player,
+            self._internal_candidate_coordinates(board, player),
+            previous_board,
+            limit=INTERNAL_CANDIDATE_LIMIT,
+        )
 
 
     # ======================

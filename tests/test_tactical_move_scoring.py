@@ -93,7 +93,6 @@ def score(board, move, player=Player.BLACK, previous_board=None):
 
 @pytest.mark.parametrize("player", [Player.BLACK, Player.WHITE])
 def test_capture_contribution_is_unique_and_scales_with_stones(player):
-    # Deliberately use a different bot color: the player argument controls scoring.
     bot = HeuristicMinimaxBot(player.opposite, board_size=5)
     single = make_capture_board(player)
     multiple = make_capture_board(player, multiple=True)
@@ -107,7 +106,6 @@ def test_capture_contribution_is_unique_and_scales_with_stones(player):
     assert three.capture == 3 * TACTICAL_CAPTURE_WEIGHT
     assert three.capture > one.capture
 
-    # The three-stone enemy group touches the move from two directions.
     assert three.create_atari == 0.0
     assert three.self_atari_penalty == 0.0
     assert one.self_atari_penalty == 0.0
@@ -194,7 +192,6 @@ def test_relevant_liberty_improvement_is_rewarded():
     board = make_board(black=((2, 2),))
     result = score(board, (2, 3))
 
-    # Four original liberties become six unique resulting liberties.
     assert result.liberty_improvement == 2 * TACTICAL_LIBERTY_WEIGHT
     assert result.atari_defense == 0.0
     assert result.connection == 0.0
@@ -204,8 +201,6 @@ def test_connection_compares_union_of_shared_original_liberties():
     board = make_board(black=((1, 2), (2, 1)))
     result = score(board, (2, 2))
 
-    # The original groups share (1,1) and (2,2).
-    # Their liberty union has size 6; the connected group has size 7.
     assert result.connection == TACTICAL_CONNECTION_WEIGHT
     assert result.liberty_improvement == TACTICAL_LIBERTY_WEIGHT
 
@@ -411,19 +406,32 @@ def test_scoring_does_not_change_search_statistics_or_enter_search(monkeypatch):
     ) is not None
     assert bot.get_search_stats() == expected
 
-    def forbidden_scoring(*args, **kwargs):
-        raise AssertionError("Stage 3.3 scoring must remain independent.")
+    original_result = bot._score_tactical_result
+    scored = []
 
-    monkeypatch.setattr(bot, "_score_tactical_move", forbidden_scoring)
-    monkeypatch.setattr(bot, "_score_tactical_result", forbidden_scoring)
+    def tracked_result(board, player, move, child, captured):
+        scored.append((move, child))
+        return original_result(board, player, move, child, captured)
+
+    def forbidden_validation_wrapper(*args, **kwargs):
+        raise AssertionError("Search must reuse validated simulation results.")
+
+    monkeypatch.setattr(
+        bot, "_score_tactical_result", tracked_result
+    )
+    monkeypatch.setattr(
+        bot, "_score_tactical_move", forbidden_validation_wrapper
+    )
 
     assert bot.select_move(board, candidates) == (0, 0)
+    assert scored
     assert bot.get_search_stats() == expected
     assert candidates == [(0, 0)]
 
 
 def test_existing_defensive_generation_remains_unchanged(monkeypatch):
     board = make_atari_board(defensive_capture=True)
+    original_board = board.copy()
     bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
 
     defensive_before = bot._get_defensive_moves(board, Player.BLACK)
@@ -433,19 +441,31 @@ def test_existing_defensive_generation_remains_unchanged(monkeypatch):
     assert (1, 3) in defensive_before
 
     for move in ((2, 3), (1, 3)):
-        assert bot._score_tactical_move(
-            board, Player.BLACK, move
-        ) is not None
+        result = bot._score_tactical_move(board, Player.BLACK, move)
+        assert result is not None
+        assert result.atari_defense > 0.0
 
-    def forbidden_scoring(*args, **kwargs):
-        raise AssertionError("Existing generation must not call scoring.")
+    original_result = bot._score_tactical_result
+    scored = []
 
-    monkeypatch.setattr(bot, "_score_tactical_move", forbidden_scoring)
-    monkeypatch.setattr(bot, "_score_tactical_result", forbidden_scoring)
+    def tracked_result(board, player, move, child, captured):
+        scored.append(move)
+        return original_result(board, player, move, child, captured)
 
+    monkeypatch.setattr(
+        bot, "_score_tactical_result", tracked_result
+    )
+
+    prepared = bot._generate_ordered_moves(board, Player.BLACK)
+
+    assert scored
+    assert [candidate.move for candidate in prepared] == candidates_before
+    assert set(defensive_before) <= {
+        candidate.move for candidate in prepared
+    }
+    flags = [candidate.is_defensive for candidate in prepared]
+    assert flags == sorted(flags, reverse=True)
     assert bot._get_defensive_moves(
         board, Player.BLACK
     ) == defensive_before
-    assert bot._generate_legal_moves(
-        board, Player.BLACK
-    ) == candidates_before
+    assert board.grid == original_board.grid
