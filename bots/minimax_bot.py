@@ -6,6 +6,37 @@ from dataclasses import dataclass, replace
 from typing import List, Tuple
 from core.board import Board, Player
 
+TACTICAL_CAPTURE_WEIGHT = 100.0
+TACTICAL_ATARI_DEFENSE_WEIGHT = 120.0
+TACTICAL_CREATE_ATARI_WEIGHT = 40.0
+TACTICAL_LIBERTY_WEIGHT = 5.0
+TACTICAL_LIBERTY_GAIN_CAP = 3
+TACTICAL_CONNECTION_WEIGHT = 10.0
+TACTICAL_CENTER_WEIGHT = 1.0
+TACTICAL_SELF_ATARI_PENALTY = 80.0
+
+
+@dataclass(frozen=True)
+class TacticalMoveScore:
+    capture: float = 0.0
+    atari_defense: float = 0.0
+    create_atari: float = 0.0
+    liberty_improvement: float = 0.0
+    connection: float = 0.0
+    center_preference: float = 0.0
+    self_atari_penalty: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return (
+            self.capture
+            + self.atari_defense
+            + self.create_atari
+            + self.liberty_improvement
+            + self.connection
+            + self.center_preference
+            - self.self_atari_penalty
+        )
 
 @dataclass
 class SearchStats:
@@ -250,6 +281,194 @@ class HeuristicMinimaxBot:
                 break
 
         return legal_moves
+
+
+    # ======================
+    # INDEPENDENT TACTICAL SCORING
+    # ======================
+
+    def _score_tactical_move(
+        self,
+        board: Board,
+        player: Player,
+        move: Tuple[int, int],
+        previous_board: Board | None = None,
+    ) -> TacticalMoveScore | None:
+        """Score one candidate; return None when the move is illegal."""
+        x, y = move
+        next_board, captured = board.simulate_move(
+            player,
+            x,
+            y,
+            previous_board,
+        )
+
+        if next_board is None:
+            return None
+
+        return self._score_tactical_result(
+            board,
+            player,
+            move,
+            next_board,
+            captured,
+        )
+
+    def _score_tactical_result(
+        self,
+        board: Board,
+        player: Player,
+        move: Tuple[int, int],
+        next_board: Board,
+        captured: List[Tuple[int, int]],
+    ) -> TacticalMoveScore:
+        """Score a trusted legal simulation result without simulating again.
+
+        next_board and captured must come from Board.simulate_move for
+        exactly this board, player, move, and the intended Ko history.
+        This helper does not validate the supplied simulation result.
+        """
+        x, y = move
+        captured_points = set(captured)
+        move_neighbors = set(board._neighbors(x, y))
+
+        before_cache = {}
+        after_cache = {}
+
+        def group_info(position, point, cache):
+            if point not in cache:
+                group, liberties = position._group_and_liberties(*point)
+                info = (group, liberties)
+                for stone in group:
+                    cache[stone] = info
+            return cache[point]
+
+        def original_groups(points, color):
+            groups = []
+            seen = set()
+
+            for point in sorted(points):
+                if point in seen or board.get(*point) != color.value:
+                    continue
+
+                group, liberties = group_info(
+                    board, point, before_cache
+                )
+                seen.update(group)
+                groups.append((group, liberties))
+
+            return groups
+
+        adjacent_friendly = original_groups(move_neighbors, player)
+
+        affected_points = set(move_neighbors)
+        for cx, cy in captured_points:
+            affected_points.update(board._neighbors(cx, cy))
+
+        affected_friendly = original_groups(affected_points, player)
+        adjacent_enemy = original_groups(
+            move_neighbors, player.opposite
+        )
+
+        move_group, move_liberties = group_info(
+            next_board, move, after_cache
+        )
+
+        rescued_groups = 0
+        rescued_into_move_group = False
+
+        for group, old_liberties in affected_friendly:
+            if len(old_liberties) != 1:
+                continue
+
+            survivor = min(
+                (
+                    point
+                    for point in group
+                    if next_board.get(*point) == player.value
+                ),
+                default=None,
+            )
+            if survivor is None:
+                continue
+
+            _, new_liberties = group_info(
+                next_board, survivor, after_cache
+            )
+            if len(new_liberties) >= 2:
+                rescued_groups += 1
+                if survivor in move_group:
+                    rescued_into_move_group = True
+
+        new_atari_groups = 0
+
+        for group, old_liberties in adjacent_enemy:
+            if len(old_liberties) < 2:
+                continue
+
+            survivor = min(
+                (
+                    point
+                    for point in group
+                    if next_board.get(*point) == player.opposite.value
+                ),
+                default=None,
+            )
+            if survivor is None:
+                continue
+
+            _, new_liberties = group_info(
+                next_board, survivor, after_cache
+            )
+            if len(new_liberties) == 1:
+                new_atari_groups += 1
+
+        liberty_gain = 0
+
+        if adjacent_friendly and not rescued_into_move_group:
+            old_unique_liberties = set()
+            for _, liberties in adjacent_friendly:
+                old_unique_liberties.update(liberties)
+
+            liberty_gain = min(
+                TACTICAL_LIBERTY_GAIN_CAP,
+                max(
+                    0,
+                    len(move_liberties) - len(old_unique_liberties),
+                ),
+            )
+
+        connections = max(0, len(adjacent_friendly) - 1)
+
+        center = (board.size - 1) / 2.0
+        distance = abs(x - center) + abs(y - center)
+        center_preference = TACTICAL_CENTER_WEIGHT * (
+            1.0 - distance / (board.size - 1)
+        )
+
+        return TacticalMoveScore(
+            capture=(
+                TACTICAL_CAPTURE_WEIGHT * len(captured_points)
+            ),
+            atari_defense=(
+                TACTICAL_ATARI_DEFENSE_WEIGHT * rescued_groups
+            ),
+            create_atari=(
+                TACTICAL_CREATE_ATARI_WEIGHT * new_atari_groups
+            ),
+            liberty_improvement=(
+                TACTICAL_LIBERTY_WEIGHT * liberty_gain
+            ),
+            connection=(
+                TACTICAL_CONNECTION_WEIGHT * connections
+            ),
+            center_preference=center_preference,
+            self_atari_penalty=(
+                TACTICAL_SELF_ATARI_PENALTY
+                if len(move_liberties) == 1
+                else 0.0
+            ),
+        )
 
     # ======================
     # HEURISTIC EVALUATION
