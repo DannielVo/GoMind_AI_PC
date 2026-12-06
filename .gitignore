@@ -213,3 +213,7 @@ benchmarks/results/**/.benchmark-stage-*/
 # Preliminary benchmark results
 benchmarks/results/smoke/
 benchmarks/results/preliminary/
+
+# Generated profiling artifacts
+benchmarks/results/profiling/
+benchmarks/results/diagnostics/

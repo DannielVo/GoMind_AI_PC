@@ -2,7 +2,8 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from typing import List, Tuple
 from core.board import Board, Player
 
@@ -57,18 +58,138 @@ class SearchStats:
     cutoffs: int = 0
     elapsed_ms: float = 0.0
 
+@dataclass
+class CandidateFunnel:
+    preparation_calls: int = 0
+    generated_candidates: int = 0
+    unique_candidates: int = 0
+    simulated_candidates: int = 0
+    illegal_candidates: int = 0
+    legal_candidates: int = 0
+    scored_candidates: int = 0
+    selected_candidates: int = 0
+    explored_candidates: int = 0
+    excluded_by_limit: int = 0
+    skipped_by_cutoff: int = 0
+
+
+@dataclass
+class SearchDiagnostics:
+    root: CandidateFunnel = field(default_factory=CandidateFunnel)
+    internal: CandidateFunnel = field(default_factory=CandidateFunnel)
+    max_cutoff_positions: dict[int, int] = field(default_factory=dict)
+    min_cutoff_positions: dict[int, int] = field(default_factory=dict)
+    max_skipped_by_cutoff: int = 0
+    min_skipped_by_cutoff: int = 0
+    parent_group_traversals: int = 0
+    child_group_traversals: int = 0
+    unique_parent_groups: int = 0
+    repeated_parent_group_traversals: int = 0
+
+    def validate(self, stats: SearchStats) -> None:
+        """Validate accounting after a successful complete select_move."""
+        for name, funnel in (("root", self.root), ("internal", self.internal)):
+            if any(
+                type(value) is not int or value < 0
+                for value in vars(funnel).values()
+            ):
+                raise ValueError(f"Invalid {name} diagnostic counters.")
+
+            if not (
+                funnel.generated_candidates >= funnel.unique_candidates
+                and funnel.unique_candidates == funnel.simulated_candidates
+                and funnel.simulated_candidates
+                == funnel.legal_candidates + funnel.illegal_candidates
+                and funnel.legal_candidates == funnel.scored_candidates
+                and funnel.scored_candidates
+                == funnel.selected_candidates + funnel.excluded_by_limit
+                and funnel.selected_candidates
+                == funnel.explored_candidates + funnel.skipped_by_cutoff
+                and funnel.scored_candidates - funnel.explored_candidates
+                == funnel.excluded_by_limit + funnel.skipped_by_cutoff
+            ):
+                raise ValueError(f"Inconsistent {name} candidate funnel.")
+
+        if self.root.excluded_by_limit or self.root.skipped_by_cutoff:
+            raise ValueError("Root search must not limit or skip candidates.")
+
+        if (
+            self.root.explored_candidates + self.internal.explored_candidates
+            != stats.nodes_visited
+        ):
+            raise ValueError("Explored candidates do not match visited nodes.")
+
+        for histogram in (
+            self.max_cutoff_positions,
+            self.min_cutoff_positions,
+        ):
+            if any(
+                type(position) is not int
+                or position < 1
+                or type(count) is not int
+                or count < 1
+                for position, count in histogram.items()
+            ):
+                raise ValueError("Invalid cutoff histogram.")
+
+        if (
+            sum(self.max_cutoff_positions.values())
+            + sum(self.min_cutoff_positions.values())
+            != stats.cutoffs
+        ):
+            raise ValueError("Cutoff histograms do not match SearchStats.")
+
+        group_and_skip_counts = (
+            self.parent_group_traversals,
+            self.child_group_traversals,
+            self.unique_parent_groups,
+            self.repeated_parent_group_traversals,
+            self.max_skipped_by_cutoff,
+            self.min_skipped_by_cutoff,
+        )
+        if any(type(value) is not int or value < 0 for value in group_and_skip_counts):
+            raise ValueError("Invalid group or cutoff-skip counters.")
+
+        if (
+            self.parent_group_traversals
+            != self.unique_parent_groups + self.repeated_parent_group_traversals
+        ):
+            raise ValueError("Inconsistent parent-group accounting.")
+
+        if (
+            self.max_skipped_by_cutoff + self.min_skipped_by_cutoff
+            != self.internal.skipped_by_cutoff
+        ):
+            raise ValueError("Inconsistent MAX/MIN skipped-candidate accounting.")
+
 
 class HeuristicMinimaxBot:
-    def __init__(self, color: Player, board_size: int = 9, depth: int | None = None):
+    def __init__(
+        self,
+        color: Player,
+        board_size: int = 9,
+        depth: int | None = None,
+        *,
+        enable_diagnostics: bool = False,
+    ):
         self.color = color
         self.board_size = board_size
         self.depth = depth if depth is not None else 2
         self.resign_threshold = -30.0
         self._search_stats = SearchStats(depth=self.depth)
+        self._diagnostics_enabled = enable_diagnostics
+        self._search_diagnostics = (
+            SearchDiagnostics() if enable_diagnostics else None
+        )
+        self._diagnostic_parent_groups: set[Tuple[int, int]] | None = None
 
     def get_search_stats(self) -> SearchStats:
         """Return an independent snapshot of the latest search statistics."""
         return replace(self._search_stats)
+
+    def get_search_diagnostics(self) -> SearchDiagnostics | None:
+        """Return an independent snapshot, or None when disabled."""
+        return deepcopy(self._search_diagnostics)
 
     def select_move(
         self,
@@ -78,6 +199,10 @@ class HeuristicMinimaxBot:
     ) -> Tuple[int, int] | str | None:
         started_at = time.perf_counter()
         self._search_stats = SearchStats(depth=self.depth)
+        self._search_diagnostics = (
+            SearchDiagnostics() if self._diagnostics_enabled else None
+        )
+        self._diagnostic_parent_groups = None
 
         try:
             if not legal_moves:
@@ -88,12 +213,17 @@ class HeuristicMinimaxBot:
                 self.color,
                 legal_moves,
                 previous_board,
+                is_root=True,
             )
 
             best_score = -math.inf
             best_moves: List[Tuple[int, int]] = []
+            diagnostics = self._search_diagnostics
 
             for candidate in candidates:
+                if diagnostics is not None:
+                    diagnostics.root.explored_candidates += 1
+
                 score = self._minimax(
                     board=candidate.child,
                     depth=max(0, self.depth - 1),
@@ -160,8 +290,14 @@ class HeuristicMinimaxBot:
             return self._evaluate(board, max_player)
 
         value = -math.inf if maximizing else math.inf
+        diagnostics = self._search_diagnostics
+        explored_here = 0
 
         for candidate in candidates:
+            if diagnostics is not None:
+                diagnostics.internal.explored_candidates += 1
+                explored_here += 1
+
             score = self._minimax(
                 board=candidate.child,
                 depth=depth - 1,
@@ -181,6 +317,22 @@ class HeuristicMinimaxBot:
 
             if beta <= alpha:
                 self._search_stats.cutoffs += 1
+
+                if diagnostics is not None:
+                    skipped = len(candidates) - explored_here
+                    diagnostics.internal.skipped_by_cutoff += skipped
+
+                    if maximizing:
+                        histogram = diagnostics.max_cutoff_positions
+                        diagnostics.max_skipped_by_cutoff += skipped
+                    else:
+                        histogram = diagnostics.min_cutoff_positions
+                        diagnostics.min_skipped_by_cutoff += skipped
+
+                    histogram[explored_here] = (
+                        histogram.get(explored_here, 0) + 1
+                    )
+
                 break
 
         return value
@@ -255,55 +407,91 @@ class HeuristicMinimaxBot:
         moves: List[Tuple[int, int]],
         previous_board: Board | None = None,
         limit: int | None = None,
+        *,
+        is_root: bool = False,
     ) -> List[OrderedMove]:
-        """Validate, score, and order unique candidates once per call."""
+        """Prepare candidates, optionally collecting diagnostic counts."""
         if limit is not None and limit <= 0:
             raise ValueError("Candidate limit must be positive.")
 
-        candidates = []
+        diagnostics = self._search_diagnostics
+        funnel = None
+        previous_groups = self._diagnostic_parent_groups
 
-        for x, y in sorted(
-            set(moves),
-            key=lambda move: (move[1], move[0]),
-        ):
-            child, captured = board.simulate_move(
-                player,
-                x,
-                y,
-                previous_board,
-            )
-            if child is None:
-                continue
+        if diagnostics is not None:
+            funnel = diagnostics.root if is_root else diagnostics.internal
+            funnel.preparation_calls += 1
+            funnel.generated_candidates += len(moves)
+            self._diagnostic_parent_groups = set()
 
-            move = (x, y)
-            tactical_score = self._score_tactical_result(
-                board,
-                player,
-                move,
-                child,
-                captured,
+        try:
+            unique_moves = sorted(
+                set(moves),
+                key=lambda move: (move[1], move[0]),
             )
-            candidates.append(
-                OrderedMove(
-                    move=move,
-                    child=child,
-                    score=tactical_score,
+            if funnel is not None:
+                funnel.unique_candidates += len(unique_moves)
+
+            candidates = []
+
+            for x, y in unique_moves:
+                if funnel is not None:
+                    funnel.simulated_candidates += 1
+
+                child, captured = board.simulate_move(
+                    player,
+                    x,
+                    y,
+                    previous_board,
+                )
+                if child is None:
+                    if funnel is not None:
+                        funnel.illegal_candidates += 1
+                    continue
+
+                if funnel is not None:
+                    funnel.legal_candidates += 1
+
+                move = (x, y)
+                tactical_score = self._score_tactical_result(
+                    board,
+                    player,
+                    move,
+                    child,
+                    captured,
+                )
+                if funnel is not None:
+                    funnel.scored_candidates += 1
+
+                candidates.append(
+                    OrderedMove(
+                        move=move,
+                        child=child,
+                        score=tactical_score,
+                    )
+                )
+
+            candidates.sort(
+                key=lambda candidate: (
+                    not candidate.is_defensive,
+                    -candidate.score.total,
+                    candidate.move[1],
+                    candidate.move[0],
                 )
             )
 
-        candidates.sort(
-            key=lambda candidate: (
-                not candidate.is_defensive,
-                -candidate.score.total,
-                candidate.move[1],
-                candidate.move[0],
+            selected = (
+                candidates[:limit] if limit is not None else candidates
             )
-        )
 
-        if limit is not None:
-            return candidates[:limit]
+            if funnel is not None:
+                funnel.selected_candidates += len(selected)
+                funnel.excluded_by_limit += len(candidates) - len(selected)
 
-        return candidates
+            return selected
+        finally:
+            if diagnostics is not None:
+                self._diagnostic_parent_groups = previous_groups
 
     def _generate_ordered_moves(
         self,
@@ -373,9 +561,30 @@ class HeuristicMinimaxBot:
         before_cache = {}
         after_cache = {}
 
+        tracked_parent_groups = self._diagnostic_parent_groups
+        diagnostics = (
+            self._search_diagnostics
+            if tracked_parent_groups is not None
+            else None
+        )
+
         def group_info(position, point, cache):
             if point not in cache:
                 group, liberties = position._group_and_liberties(*point)
+
+                if diagnostics is not None:
+                    if position is board:
+                        diagnostics.parent_group_traversals += 1
+                        group_key = min(group)
+
+                        if group_key in tracked_parent_groups:
+                            diagnostics.repeated_parent_group_traversals += 1
+                        else:
+                            tracked_parent_groups.add(group_key)
+                            diagnostics.unique_parent_groups += 1
+                    else:
+                        diagnostics.child_group_traversals += 1
+
                 info = (group, liberties)
                 for stone in group:
                     cache[stone] = info
