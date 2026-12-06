@@ -101,7 +101,7 @@ def test_defensive_priority_precedes_a_larger_nondefensive_score(monkeypatch):
     board = Board(5)
     bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
 
-    def controlled_score(board, player, move, child, captured):
+    def controlled_score(board, player, move, child, captured, *, parent_group_cache=None):
         if move == (0, 0):
             return TacticalMoveScore(atari_defense=120.0)
         return TacticalMoveScore(capture=1000.0)
@@ -149,7 +149,7 @@ def test_more_than_fifteen_defenses_follow_documented_limit(monkeypatch):
     moves = [(x, y) for y in range(5) for x in range(5)]
     bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
 
-    def controlled_score(board, player, move, child, captured):
+    def controlled_score(board, player, move, child, captured, *, parent_group_cache=None):
         index = move[1] * 5 + move[0]
         if index < 17:
             return TacticalMoveScore(
@@ -209,7 +209,7 @@ def test_equal_scores_use_row_major_order_without_randomness(monkeypatch):
     monkeypatch.setattr(
         bot,
         "_score_tactical_result",
-        lambda *args: TacticalMoveScore(),
+        lambda *args, **kwargs: TacticalMoveScore(),
     )
 
     first = bot._prepare_ordered_moves(board, Player.BLACK, moves)
@@ -239,7 +239,7 @@ def test_illegal_candidates_do_not_consume_slots(monkeypatch):
     ][:20]
     scored = []
 
-    def controlled_score(board, player, move, child, captured):
+    def controlled_score(board, player, move, child, captured, *, parent_group_cache=None):
         assert child is not None
         scored.append(move)
         return TacticalMoveScore()
@@ -322,9 +322,18 @@ def test_root_has_no_limit_and_reuses_scored_children(monkeypatch):
         simulated.append((x, y))
         return original_simulate(self, player, x, y, previous_board)
 
-    def tracked_score(board, player, move, child, captured):
+    def tracked_score(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
         scored_children[move] = child
-        return original_score(board, player, move, child, captured)
+        return original_score(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
 
     def evaluate(child, max_player):
         evaluated.append(child)
@@ -383,10 +392,19 @@ def test_internal_preparation_deduplicates_and_reuses_children(monkeypatch):
         calls.append((x, y))
         return original_simulate(self, player, x, y, previous_board)
 
-    def tracked_score(board, player, move, child, captured):
+    def tracked_score(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
         assert player is Player.WHITE
         scored_children.append(child)
-        return original_score(board, player, move, child, captured)
+        return original_score(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
 
     def evaluate(child, max_player):
         evaluated.append(child)
@@ -476,7 +494,7 @@ def test_changing_selected_top_fifteen_can_change_value(monkeypatch):
     for include_target in (True, False):
         bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
 
-        def controlled_score(board, player, move, child, captured):
+        def controlled_score(board, player, move, child, captured, *, parent_group_cache=None):
             priority = 0.0
             if move == (0, 0):
                 priority = 1000.0 if include_target else -1000.0

@@ -41,7 +41,9 @@ def install_tree(monkeypatch, bot):
     def coordinates(board, player):
         return list(board.children)
 
-    def tactical_result(board, player, move, child, captured):
+    def tactical_result(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
         return TacticalMoveScore()
 
     def evaluate(board, max_player):

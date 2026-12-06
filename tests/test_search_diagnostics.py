@@ -178,7 +178,7 @@ def test_cutoff_positions_and_final_candidate_accounting(
     monkeypatch.setattr(
         bot,
         "_score_tactical_result",
-        lambda *args: TacticalMoveScore(),
+        lambda *args, **kwargs: TacticalMoveScore(),
     )
     monkeypatch.setattr(
         bot, "_evaluate", lambda board, player: board.score
@@ -229,11 +229,10 @@ def test_parent_group_identity_cache_misses_and_preparation_scope(monkeypatch):
 
     diagnostics = bot.get_search_diagnostics()
 
-    assert set(parent_starts) == {(1, 1), (2, 1)}
-    assert len(parent_starts) == 4
-    assert diagnostics.parent_group_traversals == 4
+    assert parent_starts == [(1, 1), (1, 1)]
+    assert diagnostics.parent_group_traversals == 2
     assert diagnostics.unique_parent_groups == 2
-    assert diagnostics.repeated_parent_group_traversals == 2
+    assert diagnostics.repeated_parent_group_traversals == 0
     assert diagnostics.child_group_traversals == 4
     assert bot._diagnostic_parent_groups is None
 

@@ -409,9 +409,18 @@ def test_scoring_does_not_change_search_statistics_or_enter_search(monkeypatch):
     original_result = bot._score_tactical_result
     scored = []
 
-    def tracked_result(board, player, move, child, captured):
+    def tracked_result(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
         scored.append((move, child))
-        return original_result(board, player, move, child, captured)
+        return original_result(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
 
     def forbidden_validation_wrapper(*args, **kwargs):
         raise AssertionError("Search must reuse validated simulation results.")
@@ -448,9 +457,18 @@ def test_existing_defensive_generation_remains_unchanged(monkeypatch):
     original_result = bot._score_tactical_result
     scored = []
 
-    def tracked_result(board, player, move, child, captured):
+    def tracked_result(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
         scored.append(move)
-        return original_result(board, player, move, child, captured)
+        return original_result(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
 
     monkeypatch.setattr(
         bot, "_score_tactical_result", tracked_result
@@ -469,3 +487,336 @@ def test_existing_defensive_generation_remains_unchanged(monkeypatch):
         board, Player.BLACK
     ) == defensive_before
     assert board.grid == original_board.grid
+
+
+@pytest.mark.parametrize("player", [Player.BLACK, Player.WHITE])
+def test_shared_preparation_matches_standalone_scores(player):
+    fixtures = [
+        make_capture_board(multiple=True),
+        make_atari_board(defensive_capture=True),
+        make_atari_board(false_escape=True),
+        make_board(black=((1, 2), (2, 1))),
+        make_board(
+            black=((0, 2), (0, 1), (1, 0), (2, 0), (3, 1)),
+            white=((1, 2), (1, 1), (2, 1)),
+        ),
+    ]
+    coverage = set()
+    random_state = random.getstate()
+
+    for fixture in fixtures:
+        board = fixture.copy()
+        if player is Player.WHITE:
+            for y in range(board.size):
+                for x in range(board.size):
+                    value = board.get(x, y)
+                    if value:
+                        board.set(x, y, 3 - value)
+
+        original = board.copy()
+        bot = HeuristicMinimaxBot(player.opposite, board_size=5)
+        moves = [
+            (x, y)
+            for y in range(board.size)
+            for x in range(board.size)
+        ]
+        moves.reverse()
+        original_moves = moves[:]
+        expected_scores = {}
+        expected_children = {}
+
+        for move in moves:
+            result = bot._score_tactical_move(board, player, move)
+            if result is None:
+                continue
+
+            child, _ = board.simulate_move(player, *move)
+            assert child is not None
+            expected_scores[move] = result
+            expected_children[move] = child.grid
+            coverage.update(
+                name
+                for name, value in vars(result).items()
+                if value != 0.0
+            )
+
+        prepared = bot._prepare_ordered_moves(board, player, moves)
+        expected_order = sorted(
+            expected_scores,
+            key=lambda move: (
+                not (expected_scores[move].atari_defense > 0.0),
+                -expected_scores[move].total,
+                move[1],
+                move[0],
+            ),
+        )
+
+        assert [candidate.move for candidate in prepared] == expected_order
+        for candidate in prepared:
+            expected = expected_scores[candidate.move]
+            assert candidate.score == expected
+            assert candidate.score.total == expected.total
+            assert candidate.child.grid == expected_children[candidate.move]
+
+        assert board.grid == original.grid
+        assert moves == original_moves
+
+    assert coverage == {
+        "capture",
+        "atari_defense",
+        "create_atari",
+        "liberty_improvement",
+        "connection",
+        "center_preference",
+        "self_atari_penalty",
+    }
+    assert random.getstate() == random_state
+
+
+def test_explicit_empty_parent_cache_is_lazy_immutable_and_child_local(monkeypatch):
+    board = make_board(black=((1, 1), (2, 1), (4, 4)))
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    moves = [(0, 1), (3, 1)]
+    simulations = []
+    expected = []
+
+    for move in moves:
+        child, captured = board.simulate_move(Player.BLACK, *move)
+        assert child is not None
+        simulations.append((move, child, captured))
+        expected.append(
+            bot._score_tactical_move(board, Player.BLACK, move)
+        )
+
+    original_group = Board._group_and_liberties
+    parent_starts = []
+    child_starts = []
+
+    def tracked_group(self, x, y):
+        if self is board:
+            parent_starts.append((x, y))
+        else:
+            child_starts.append((id(self), x, y))
+        return original_group(self, x, y)
+
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+
+    shared = {}
+    actual = [
+        bot._score_tactical_result(
+            board,
+            Player.BLACK,
+            move,
+            child,
+            captured,
+            parent_group_cache=shared,
+        )
+        for move, child, captured in simulations
+    ]
+
+    assert actual == expected
+    assert parent_starts == [(1, 1)]
+    assert len(child_starts) == 2
+    assert {item[0] for item in child_starts} == {
+        id(child) for _, child, _ in simulations
+    }
+
+    assert set(shared) == {(1, 1), (2, 1)}
+    assert shared[(1, 1)] is shared[(2, 1)]
+    group, liberties = shared[(1, 1)]
+    assert isinstance(group, frozenset)
+    assert isinstance(liberties, frozenset)
+    assert group == {(1, 1), (2, 1)}
+    assert (4, 4) not in shared
+
+    assert [item.liberty_improvement for item in actual] == [
+        TACTICAL_LIBERTY_WEIGHT,
+        2 * TACTICAL_LIBERTY_WEIGHT,
+    ]
+    assert bot.get_search_diagnostics() is None
+
+def test_parent_cache_is_fresh_for_changed_and_different_boards(monkeypatch):
+    pristine = make_board(black=((1, 1), (2, 1)))
+    board = pristine.copy()
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    original_score = bot._score_tactical_result
+    caches = []
+    moves = [(0, 1), (3, 1)]
+
+    def tracked_score(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
+        if parent_group_cache is not None:
+            caches.append(parent_group_cache)
+        return original_score(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
+
+    monkeypatch.setattr(bot, "_score_tactical_result", tracked_score)
+
+    for index, parent in enumerate((board, board, pristine)):
+        if index == 1:
+            board.set(1, 0, Player.WHITE.value)
+
+        expected = {
+            move: bot._score_tactical_move(parent, Player.BLACK, move)
+            for move in moves
+        }
+        prepared = bot._prepare_ordered_moves(parent, Player.BLACK, moves)
+        assert {
+            candidate.move: candidate.score for candidate in prepared
+        } == expected
+
+    assert len(caches) == 6
+    assert caches[0] is caches[1]
+    assert caches[2] is caches[3]
+    assert caches[4] is caches[5]
+    assert caches[0] is not caches[2]
+    assert caches[0] is not caches[4]
+    assert caches[2] is not caches[4]
+
+    assert caches[0][(1, 1)][1] != caches[2][(1, 1)][1]
+    assert caches[0][(1, 1)] == caches[4][(1, 1)]
+
+def test_shared_cache_preserves_complete_search_behavior(monkeypatch):
+    board = Board(5)
+    previous = None
+    player = Player.BLACK
+
+    for x, y in (
+        (2, 2), (1, 2),
+        (0, 2), (2, 1),
+        (1, 1), (3, 2),
+    ):
+        child, _ = board.simulate_move(player, x, y, previous)
+        assert child is not None
+        previous, board = board, child
+        player = player.opposite
+
+    assert previous is not None
+    original_board = board.copy()
+    original_previous = previous.copy()
+    moves = [(1, 3), (2, 3)]
+    original_moves = moves[:]
+
+    reference = HeuristicMinimaxBot(
+        player, board_size=5, depth=3, enable_diagnostics=True
+    )
+    optimized = HeuristicMinimaxBot(
+        player, board_size=5, depth=3, enable_diagnostics=True
+    )
+    original_reference_score = reference._score_tactical_result
+
+    def unshared_score(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
+        # Preserve per-candidate parent analysis as the reference.
+        return original_reference_score(
+            board, player, move, child, captured
+        )
+
+    monkeypatch.setattr(
+        reference, "_score_tactical_result", unshared_score
+    )
+
+    observations = []
+    diagnostics = []
+    saved_random_state = random.getstate()
+
+    try:
+        for bot in (reference, optimized, optimized):
+            random.seed(42)
+            move = bot.select_move(board, moves, previous)
+            stats = bot.get_search_stats()
+            diagnostic = bot.get_search_diagnostics()
+            diagnostic.validate(stats)
+
+            observations.append(
+                (
+                    move,
+                    stats.depth,
+                    stats.nodes_visited,
+                    stats.leaf_nodes_evaluated,
+                    stats.cutoffs,
+                    random.getstate(),
+                )
+            )
+            diagnostics.append(diagnostic)
+    finally:
+        random.setstate(saved_random_state)
+
+    assert observations[0] == observations[1] == observations[2]
+
+    before, after, repeated_search = diagnostics
+    assert before.root == after.root
+    assert before.internal == after.internal
+    assert before.max_cutoff_positions == after.max_cutoff_positions
+    assert before.min_cutoff_positions == after.min_cutoff_positions
+    assert before.child_group_traversals == after.child_group_traversals
+    assert after.parent_group_traversals <= before.parent_group_traversals
+    assert after.repeated_parent_group_traversals == 0
+    assert after == repeated_search
+
+    assert board.grid == original_board.grid
+    assert previous.grid == original_previous.grid
+    assert moves == original_moves
+
+def test_failed_preparation_does_not_reuse_its_parent_cache(monkeypatch):
+    board = make_board(black=((1, 1), (2, 1)))
+    bot = HeuristicMinimaxBot(
+        Player.BLACK, board_size=5, enable_diagnostics=True
+    )
+    original_score = bot._score_tactical_result
+    original_group = Board._group_and_liberties
+    caches = []
+    parent_calls = []
+    fail_on_second = True
+
+    def tracked_group(self, x, y):
+        if self is board:
+            parent_calls.append((x, y))
+        return original_group(self, x, y)
+
+    def controlled_score(
+        board, player, move, child, captured, *, parent_group_cache=None
+    ):
+        caches.append(parent_group_cache)
+        result = original_score(
+            board,
+            player,
+            move,
+            child,
+            captured,
+            parent_group_cache=parent_group_cache,
+        )
+        if fail_on_second and move == (3, 1):
+            raise RuntimeError("second candidate failed")
+        return result
+
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+    monkeypatch.setattr(bot, "_score_tactical_result", controlled_score)
+
+    with pytest.raises(RuntimeError, match="second candidate failed"):
+        bot._prepare_ordered_moves(
+            board, Player.BLACK, [(0, 1), (3, 1)]
+        )
+
+    assert bot._diagnostic_parent_groups is None
+    fail_on_second = False
+
+    prepared = bot._prepare_ordered_moves(
+        board, Player.BLACK, [(0, 1), (3, 1)]
+    )
+
+    assert len(prepared) == 2
+    assert len(caches) == 4
+    assert caches[0] is caches[1]
+    assert caches[2] is caches[3]
+    assert caches[0] is not caches[2]
+    assert parent_calls == [(1, 1), (1, 1)]
+    assert bot._diagnostic_parent_groups is None

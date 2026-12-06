@@ -7,6 +7,12 @@ from dataclasses import dataclass, field, replace
 from typing import List, Tuple
 from core.board import Board, Player
 
+ParentGroupInfo = tuple[
+    frozenset[Tuple[int, int]],
+    frozenset[Tuple[int, int]],
+]
+ParentGroupCache = dict[Tuple[int, int], ParentGroupInfo]
+
 TACTICAL_CAPTURE_WEIGHT = 100.0
 TACTICAL_ATARI_DEFENSE_WEIGHT = 120.0
 TACTICAL_CREATE_ATARI_WEIGHT = 40.0
@@ -410,7 +416,7 @@ class HeuristicMinimaxBot:
         *,
         is_root: bool = False,
     ) -> List[OrderedMove]:
-        """Prepare candidates, optionally collecting diagnostic counts."""
+        """Prepare candidates with preparation-local parent-group reuse."""
         if limit is not None and limit <= 0:
             raise ValueError("Candidate limit must be positive.")
 
@@ -433,6 +439,7 @@ class HeuristicMinimaxBot:
                 funnel.unique_candidates += len(unique_moves)
 
             candidates = []
+            parent_group_cache: ParentGroupCache = {}
 
             for x, y in unique_moves:
                 if funnel is not None:
@@ -459,6 +466,7 @@ class HeuristicMinimaxBot:
                     move,
                     child,
                     captured,
+                    parent_group_cache=parent_group_cache,
                 )
                 if funnel is not None:
                     funnel.scored_candidates += 1
@@ -547,18 +555,25 @@ class HeuristicMinimaxBot:
         move: Tuple[int, int],
         next_board: Board,
         captured: List[Tuple[int, int]],
+        *,
+        parent_group_cache: ParentGroupCache | None = None,
     ) -> TacticalMoveScore:
         """Score a trusted legal simulation result without simulating again.
 
         next_board and captured must come from Board.simulate_move for
         exactly this board, player, move, and the intended Ko history.
         This helper does not validate the supplied simulation result.
+
+        A supplied parent_group_cache belongs to one preparation for
+        this exact unchanged parent board. Standalone callers omit it.
         """
         x, y = move
         captured_points = set(captured)
         move_neighbors = set(board._neighbors(x, y))
 
-        before_cache = {}
+        before_cache = (
+            {} if parent_group_cache is None else parent_group_cache
+        )
         after_cache = {}
 
         tracked_parent_groups = self._diagnostic_parent_groups
@@ -585,9 +600,14 @@ class HeuristicMinimaxBot:
                     else:
                         diagnostics.child_group_traversals += 1
 
-                info = (group, liberties)
+                if position is board and parent_group_cache is not None:
+                    info = (frozenset(group), frozenset(liberties))
+                else:
+                    info = (group, liberties)
+
                 for stone in group:
                     cache[stone] = info
+
             return cache[point]
 
         def original_groups(points, color):
