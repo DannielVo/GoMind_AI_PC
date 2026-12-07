@@ -1,5 +1,3 @@
-"""independent tactical move scoring tests."""
-
 import itertools
 import random
 import pytest
@@ -7,6 +5,7 @@ import bots.minimax_bot as minimax_module
 from bots.minimax_bot import (
     HeuristicMinimaxBot,
     SearchStats,
+    TacticalMoveScore,
     TACTICAL_ATARI_DEFENSE_WEIGHT,
     TACTICAL_CAPTURE_WEIGHT,
     TACTICAL_CENTER_WEIGHT,
@@ -820,3 +819,180 @@ def test_failed_preparation_does_not_reuse_its_parent_cache(monkeypatch):
     assert caches[0] is not caches[2]
     assert parent_calls == [(1, 1), (1, 1)]
     assert bot._diagnostic_parent_groups is None
+
+def test_no_capture_avoids_repeated_friendly_collection(monkeypatch):
+    board = Board(5)
+    move = (2, 2)
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert captured == []
+
+    parent_grid = [row[:] for row in board.grid]
+    child_grid = [row[:] for row in child.grid]
+    original_get = Board.get
+    parent_reads = []
+
+    def tracked_get(self, x, y):
+        if self is board:
+            parent_reads.append((x, y))
+        return original_get(self, x, y)
+
+    # Exclude simulation work from the scorer observation.
+    monkeypatch.setattr(Board, "get", tracked_get)
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 1.0
+
+    neighbors = set(board._neighbors(*move))
+    assert set(parent_reads) == neighbors
+    assert len(parent_reads) == 8
+    assert all(parent_reads.count(point) == 2 for point in neighbors)
+
+    assert board.grid == parent_grid
+    assert child.grid == child_grid
+    assert captured == []
+
+
+def test_capture_keeps_remote_friendly_rescue_golden_score():
+    board = make_atari_board(defensive_capture=True)
+    move = (1, 3)
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert set(captured) == {(1, 2)}
+    assert (2, 2) not in board._neighbors(*move)
+
+    parent_grid = [row[:] for row in board.grid]
+    child_grid = [row[:] for row in child.grid]
+    captured_before = list(captured)
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        capture=TACTICAL_CAPTURE_WEIGHT,
+        atari_defense=TACTICAL_ATARI_DEFENSE_WEIGHT,
+        center_preference=0.5 * TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 220.5
+
+    assert board.grid == parent_grid
+    assert child.grid == child_grid
+    assert captured == captured_before
+
+@pytest.mark.parametrize("player", [Player.BLACK, Player.WHITE])
+def test_high_liberty_enemy_skips_child_analysis(monkeypatch, player):
+    enemy = ((1, 2), (1, 1), (2, 1))
+    board = (
+        make_board(white=enemy)
+        if player is Player.BLACK
+        else make_board(black=enemy)
+    )
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(1, 1)
+    assert len(old_liberties) == 7
+
+    child, captured = board.simulate_move(player, *move)
+    assert child is not None
+    assert captured == []
+
+    original_group = Board._group_and_liberties
+    child_starts = []
+
+    def tracked_group(self, x, y):
+        if self is child:
+            child_starts.append((x, y))
+        return original_group(self, x, y)
+
+    # Install after simulation to count scorer traversals only.
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+
+    bot = HeuristicMinimaxBot(player, board_size=5)
+    result = bot._score_tactical_result(
+        board, player, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 1.0
+
+    # Only the newly placed friendly group needs child analysis.
+    assert child_starts == [move]
+
+
+def test_two_liberty_enemy_keeps_child_validation_and_single_reward(
+    monkeypatch,
+):
+    board = make_board(
+        black=((0, 2), (0, 1), (1, 0), (2, 0), (3, 1)),
+        white=((1, 2), (1, 1), (2, 1)),
+    )
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(1, 1)
+    assert old_liberties == {(2, 2), (1, 3)}
+
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert captured == []
+
+    original_group = Board._group_and_liberties
+    child_starts = []
+
+    def tracked_group(self, x, y):
+        if self is child:
+            child_starts.append((x, y))
+        return original_group(self, x, y)
+
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        create_atari=TACTICAL_CREATE_ATARI_WEIGHT,
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 41.0
+
+    # Two neighboring enemy stones belong to one original group.
+    assert child_starts == [move, (1, 1)]
+
+
+def test_capture_opens_liberties_without_false_new_atari():
+    board = make_capture_board()
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(2, 1)
+    assert old_liberties == {move}
+
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert set(captured) == {(2, 1)}
+    assert child.get(2, 1) == 0
+
+    _, new_liberties = child._group_and_liberties(*move)
+    assert new_liberties == {(1, 2), (3, 2), (2, 1), (2, 3)}
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        capture=TACTICAL_CAPTURE_WEIGHT,
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 101.0

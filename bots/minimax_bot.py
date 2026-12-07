@@ -1,6 +1,7 @@
 from __future__ import annotations
 import math
 import random
+import pytest
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -628,11 +629,15 @@ class HeuristicMinimaxBot:
 
         adjacent_friendly = original_groups(move_neighbors, player)
 
-        affected_points = set(move_neighbors)
-        for cx, cy in captured_points:
-            affected_points.update(board._neighbors(cx, cy))
+        if captured_points:
+            affected_points = set(move_neighbors)
+            for cx, cy in captured_points:
+                affected_points.update(board._neighbors(cx, cy))
 
-        affected_friendly = original_groups(affected_points, player)
+            affected_friendly = original_groups(affected_points, player)
+        else:
+            affected_friendly = adjacent_friendly
+
         adjacent_enemy = original_groups(
             move_neighbors, player.opposite
         )
@@ -670,7 +675,7 @@ class HeuristicMinimaxBot:
         new_atari_groups = 0
 
         for group, old_liberties in adjacent_enemy:
-            if len(old_liberties) < 2:
+            if len(old_liberties) != 2:
                 continue
 
             survivor = min(
@@ -920,3 +925,112 @@ class HeuristicMinimaxBot:
                     stack.append((nx, ny))
 
         return len(liberties), visited
+
+@pytest.mark.parametrize("player", [Player.BLACK, Player.WHITE])
+def test_high_liberty_enemy_skips_child_analysis(monkeypatch, player):
+    enemy = ((1, 2), (1, 1), (2, 1))
+    board = (
+        make_board(white=enemy)
+        if player is Player.BLACK
+        else make_board(black=enemy)
+    )
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(1, 1)
+    assert len(old_liberties) == 7
+
+    child, captured = board.simulate_move(player, *move)
+    assert child is not None
+    assert captured == []
+
+    original_group = Board._group_and_liberties
+    child_starts = []
+
+    def tracked_group(self, x, y):
+        if self is child:
+            child_starts.append((x, y))
+        return original_group(self, x, y)
+
+    # Install after simulation to count scorer traversals only.
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+
+    bot = HeuristicMinimaxBot(player, board_size=5)
+    result = bot._score_tactical_result(
+        board, player, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 1.0
+
+    # Only the newly placed friendly group needs child analysis.
+    assert child_starts == [move]
+
+
+def test_two_liberty_enemy_keeps_child_validation_and_single_reward(
+    monkeypatch,
+):
+    board = make_board(
+        black=((0, 2), (0, 1), (1, 0), (2, 0), (3, 1)),
+        white=((1, 2), (1, 1), (2, 1)),
+    )
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(1, 1)
+    assert old_liberties == {(2, 2), (1, 3)}
+
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert captured == []
+
+    original_group = Board._group_and_liberties
+    child_starts = []
+
+    def tracked_group(self, x, y):
+        if self is child:
+            child_starts.append((x, y))
+        return original_group(self, x, y)
+
+    monkeypatch.setattr(Board, "_group_and_liberties", tracked_group)
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        create_atari=TACTICAL_CREATE_ATARI_WEIGHT,
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 41.0
+
+    # Two neighboring enemy stones belong to one original group.
+    assert child_starts == [move, (1, 1)]
+
+
+def test_capture_opens_liberties_without_false_new_atari():
+    board = make_capture_board()
+    move = (2, 2)
+
+    _, old_liberties = board._group_and_liberties(2, 1)
+    assert old_liberties == {move}
+
+    child, captured = board.simulate_move(Player.BLACK, *move)
+    assert child is not None
+    assert set(captured) == {(2, 1)}
+    assert child.get(2, 1) == 0
+
+    _, new_liberties = child._group_and_liberties(*move)
+    assert new_liberties == {(1, 2), (3, 2), (2, 1), (2, 3)}
+
+    bot = HeuristicMinimaxBot(Player.BLACK, board_size=5)
+    result = bot._score_tactical_result(
+        board, Player.BLACK, move, child, captured
+    )
+
+    assert result == TacticalMoveScore(
+        capture=TACTICAL_CAPTURE_WEIGHT,
+        center_preference=TACTICAL_CENTER_WEIGHT,
+    )
+    assert result.total == 101.0

@@ -1,0 +1,3 @@
+scenario,board_size,current_player,depth,legal_root_moves,measured_runs,warmup_runs,median_latency_ms,mean_latency_ms,min_latency_ms,max_latency_ms,stddev_latency_ms,median_nodes_visited,median_leaf_nodes_evaluated,median_cutoffs,search_counts_consistent
+opening,9,BLACK,2,75,10,2,230.23064999983944,245.52137999999104,151.90960000018094,345.7053000001906,90.74962944723224,1011.0,936.0,0.0,True
+midgame,9,BLACK,2,57,10,2,203.73304999975517,273.7442400000873,190.2501000004122,425.42720000028567,103.51335147189045,912.0,855.0,0.0,True

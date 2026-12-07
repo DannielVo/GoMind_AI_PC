@@ -1,0 +1,671 @@
+{
+  "status": "complete",
+  "benchmark_name": "GoMind Minimax Development Baseline",
+  "benchmark_stage": "3.2",
+  "benchmark_schema_version": 1,
+  "started_at": "2026-12-07T11:16:03+07:00",
+  "completed_at": "2026-12-07T11:16:09+07:00",
+  "timestamp_timezone": "Asia/Bangkok, UTC+07:00",
+  "board_size": 9,
+  "scenario_names": [
+    "opening",
+    "midgame"
+  ],
+  "scenario_definitions": [
+    {
+      "name": "opening",
+      "board_size": 9,
+      "board": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "current_player": "BLACK",
+      "previous_board": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "description": "Sparse development across several board regions.",
+      "moves": [
+        [
+          2,
+          2
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          6,
+          2
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          4,
+          3
+        ],
+        [
+          4,
+          5
+        ]
+      ],
+      "construction": "Alternating legal replay from an empty board.",
+      "pass_streak": 0
+    },
+    {
+      "name": "midgame",
+      "board_size": 9,
+      "board": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          2,
+          2,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          2,
+          2,
+          0,
+          2,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "current_player": "BLACK",
+      "previous_board": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          2,
+          2,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          2,
+          2,
+          2,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          2,
+          0,
+          2,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "description": "Interacting groups around the central board region.",
+      "moves": [
+        [
+          2,
+          2
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          6,
+          5
+        ],
+        [
+          3,
+          2
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          5,
+          2
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          6,
+          2
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          5,
+          3
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          4,
+          3
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          7,
+          4
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          6,
+          4
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          6,
+          1
+        ],
+        [
+          2,
+          7
+        ],
+        [
+          7,
+          2
+        ],
+        [
+          1,
+          6
+        ]
+      ],
+      "construction": "Alternating legal replay from an empty board.",
+      "pass_streak": 0
+    }
+  ],
+  "scenario_fingerprint_sha256": "4dfa7549b4b00f03203839d1f6d74f080b0628582384b59761db219f265d42fb",
+  "search_depths": [
+    2
+  ],
+  "warmup_runs_per_configuration": 2,
+  "measured_runs_per_configuration": 10,
+  "configuration_count": 2,
+  "warmup_searches": 4,
+  "measured_searches": 20,
+  "total_searches": 24,
+  "base_random_seed": 42,
+  "seed_policy": "SHA256 UTF-8 of 'gomind-stage3.2-v1|BASE|PHASE|INDEX'; first 8 bytes interpreted as unsigned big-endian. PHASE is warmup or measured; INDEX starts at 1. Scenario and depth do not change the repetition seed. random.seed is called outside select_move.",
+  "python_version": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "python_implementation": "CPython",
+  "python_executable": "C:\\Users\\Danniel Vo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+  "operating_system": "Windows-10-10.0.19045-SP0",
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 142 Stepping 12, GenuineIntel",
+  "logical_cpu_count": 8,
+  "ram_bytes": null,
+  "ram_note": "Unavailable through the selected portable stdlib APIs; record physical RAM manually when archiving the baseline.",
+  "git_at_start": {
+    "commit": "967783f445a6c59713bf28dac62b24b5fb85c262",
+    "working_tree_status": " M bots/minimax_bot.py\n M tests/test_tactical_move_scoring.py\n?? benchmarks/results/optimization/after_4b_1/baseline_metadata.json\n?? benchmarks/results/optimization/after_4b_1/baseline_minimax.csv\n?? benchmarks/results/optimization/after_4b_1/baseline_minimax_raw.csv",
+    "working_tree_dirty": true,
+    "identity_note": "Commit alone does not identify dirty or untracked source. See source_sha256 for exact benchmark source contents."
+  },
+  "git_at_end": {
+    "commit": "967783f445a6c59713bf28dac62b24b5fb85c262",
+    "working_tree_status": " M bots/minimax_bot.py\n M tests/test_tactical_move_scoring.py\n?? benchmarks/results/optimization/after_4b_1/baseline_metadata.json\n?? benchmarks/results/optimization/after_4b_1/baseline_minimax.csv\n?? benchmarks/results/optimization/after_4b_1/baseline_minimax_raw.csv",
+    "working_tree_dirty": true,
+    "identity_note": "Commit alone does not identify dirty or untracked source. See source_sha256 for exact benchmark source contents."
+  },
+  "source_sha256": {
+    "bots/minimax_bot.py": "b95fbd0185b0469f7bc888b96e96d880193b1b4119042ae2dcf8b586ceefdfcd",
+    "core/board.py": "350b33d5a95426b7629f18768bfd152a78d01131e9521268210332bac51c04e4",
+    "core/game.py": "0dc68d51f1e64edecdc1e4f28d35fc3a78ecfbc198573a7f41b4e0c540ef1637",
+    "benchmarks/__init__.py": "bf154c8cb2f59799e364e1bddb2b04ad45842d82fc1584c4b921a645e6ca5aa0",
+    "benchmarks/board_scenarios.py": "0a6a70aece3e25426cd078796f462c5171dbe2dd1a9db5ede2dbfa2533cb9102",
+    "benchmarks/benchmark_minimax.py": "4e615153038a57c3da8fd736bcf3cfc05005a90a27e25ef71cb4f8c8e2bfee1c"
+  },
+  "internal_candidate_limit": 15,
+  "root_candidate_limit": null,
+  "root_move_order": "Ascending y, then ascending x.",
+  "node_counting_convention": "One visited node per _minimax invocation; select_move root excluded; invalid candidates and candidate-generation simulations excluded.",
+  "leaf_counting_convention": "One count immediately before each terminal _evaluate call.",
+  "cutoff_counting_convention": "Existing beta <= alpha events; not pruned-node counts.",
+  "latency_metric": "SearchStats.elapsed_ms",
+  "latency_scope": {
+    "includes": [
+      "Root candidate simulation",
+      "Internal candidate generation and defensive handling",
+      "Recursive minimax and alpha-beta",
+      "Heuristic evaluation",
+      "Final random move selection",
+      "Search instrumentation overhead"
+    ],
+    "excludes": [
+      "Root legal move generation",
+      "External board and history copies",
+      "Bot initialization and random seeding",
+      "Pygame and UI",
+      "Applying the selected move",
+      "Benchmark validation, logging and exports"
+    ]
+  },
+  "aggregation": {
+    "primary_latency": "median",
+    "supplementary_latency": "mean",
+    "standard_deviation": "Sample stdev, n-1 denominator; reported as 0.0 when n=1 by convention.",
+    "outliers": "All observations retained.",
+    "raw_values": "Not rounded before aggregation or export."
+  },
+  "implementation_limitations": [
+    "Alpha and beta reset independently for every root candidate.",
+    "Depth 2 normally has zero cutoffs with finite evaluations.",
+    "Depth 3 permits cutoffs but does not guarantee them.",
+    "The internal limit of 15 does not limit root branching.",
+    "Move generation performs simulations outside node counts.",
+    "No Ko-specific scenario is included.",
+    "This is not an optimization ablation experiment.",
+    "Power mode and background load are not controlled by runner."
+  ],
+  "counter_variations": [],
+  "resign_measured_runs": 0,
+  "output_directory": "E:\\_02_Areas\\IT_SELF\\MyProjects\\GoMind_PC\\GoMind_AI_PC\\benchmarks\\results\\optimization\\after_4b_d2_recheck",
+  "invocation_arguments": [
+    "--scenarios",
+    "opening",
+    "midgame",
+    "--depths",
+    "2",
+    "--runs",
+    "10",
+    "--warmup",
+    "2",
+    "--seed",
+    "42",
+    "--output-dir",
+    "benchmarks/results/optimization/after_4b_d2_recheck"
+  ],
+  "files": {
+    "baseline_minimax.csv": {
+      "rows": 2,
+      "sha256": "83d0b78c5d44de843c9b2ba036bd8c9bfb5b80afe6441b814c6c0ed051efb9c1"
+    },
+    "baseline_minimax_raw.csv": {
+      "rows": 20,
+      "sha256": "f851b3887db2983f90570f399fb58efe57b7c6e4baf030ea805481f59e24888f"
+    }
+  }
+}
